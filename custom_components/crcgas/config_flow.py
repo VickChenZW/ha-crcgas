@@ -101,6 +101,10 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     MINOR_VERSION = 2
 
     async def async_step_user(self, user_input=None):
+        """Open the login menu for a new entry."""
+        return await self.async_step_login_method()
+
+    async def async_step_login_method(self, user_input=None):
         """Choose the authentication path for a new entry."""
         return self.async_show_menu(
             step_id="login_method",
@@ -162,6 +166,10 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_reconfigure(self, user_input=None):
+        """Open the login menu for an existing entry."""
+        return await self.async_step_reconfigure_method()
+
+    async def async_step_reconfigure_method(self, user_input=None):
         """Offer both login methods to existing installations."""
         return self.async_show_menu(
             step_id="reconfigure_method",

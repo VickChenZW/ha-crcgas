@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from homeassistant.data_entry_flow import FlowManager, FlowResultType
 
 from custom_components.crcgas import config_flow
 from custom_components.crcgas.api import HuarunGasApi, SmsLoginError
@@ -34,21 +35,40 @@ def response(data=None, *, status="200", http_status=200):
     return context
 
 
+class CrcgasFlowManager(FlowManager):
+    """Load the integration without starting unrelated Home Assistant platforms."""
+
+    async def async_create_flow(self, handler_key, *, context=None, data=None):
+        flow = config_flow.ConfigFlow()
+        flow.init_step = context["source"]
+        return flow
+
+    async def async_finish_flow(self, flow, result):
+        return result
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("handler", "step_id", "token_option"),
+    ("source", "step_id", "token_option"),
     [
-        ("async_step_user", "login_method", "tokens"),
-        ("async_step_reconfigure", "reconfigure_method", "reconfigure_tokens"),
+        ("user", "login_method", "tokens"),
+        ("reconfigure", "reconfigure_method", "reconfigure_tokens"),
     ],
 )
-async def test_login_menu_has_labels_without_translations(handler, step_id, token_option):
-    """A missing or stale HA translation cannot erase the menu item text."""
-    flow = config_flow.ConfigFlow()
-    menu = await getattr(flow, handler)()
+@pytest.mark.parametrize("choose_sms", [True, False])
+async def test_login_menu_has_labels_without_translations(source, step_id, token_option, choose_sms):
+    """Home Assistant can load, reopen and navigate each menu without translations."""
+    entries = SimpleNamespace(async_get_known_entry=lambda _: SimpleNamespace(data={}))
+    manager = CrcgasFlowManager(SimpleNamespace(config_entries=entries))
+    menu = await manager.async_init("crcgas", context={"source": source, "entry_id": "test"})
     assert menu["step_id"] == step_id
     assert menu["menu_options"] == {"sms": "手机号短信登录", token_option: "手动填写令牌"}
-    assert menu["data_schema"]({"next_step_id": "sms"}) == {"next_step_id": "sms"}
+    reopened = await manager.async_configure(menu["flow_id"])
+    assert reopened["menu_options"] == menu["menu_options"]
+    choice = "sms" if choose_sms else token_option
+    form = await manager.async_configure(menu["flow_id"], {"next_step_id": choice})
+    assert form["type"] == FlowResultType.FORM
+    assert form["step_id"] == choice
 
 
 @pytest.mark.asyncio
