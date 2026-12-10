@@ -35,6 +35,23 @@ def response(data=None, *, status="200", http_status=200):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("handler", "step_id", "token_option"),
+    [
+        ("async_step_user", "login_method", "tokens"),
+        ("async_step_reconfigure", "reconfigure_method", "reconfigure_tokens"),
+    ],
+)
+async def test_login_menu_has_labels_without_translations(handler, step_id, token_option):
+    """A missing or stale HA translation cannot erase the menu item text."""
+    flow = config_flow.ConfigFlow()
+    menu = await getattr(flow, handler)()
+    assert menu["step_id"] == step_id
+    assert menu["menu_options"] == {"sms": "手机号短信登录", token_option: "手动填写令牌"}
+    assert menu["data_schema"]({"next_step_id": "sms"}) == {"next_step_id": "sms"}
+
+
+@pytest.mark.asyncio
 async def test_sms_exchange_and_no_redirects():
     """Send a single SMS and use the returned tokens for the account."""
     session = MagicMock()

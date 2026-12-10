@@ -103,7 +103,8 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_user(self, user_input=None):
         """Choose the authentication path for a new entry."""
         return self.async_show_menu(
-            step_id="user", menu_options=["sms", "tokens"]
+            step_id="login_method",
+            menu_options={"sms": "手机号短信登录", "tokens": "手动填写令牌"},
         )
 
     async def async_step_tokens(self, user_input=None):
@@ -163,7 +164,8 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_reconfigure(self, user_input=None):
         """Offer both login methods to existing installations."""
         return self.async_show_menu(
-            step_id="reconfigure", menu_options=["sms", "reconfigure_tokens"]
+            step_id="reconfigure_method",
+            menu_options={"sms": "手机号短信登录", "reconfigure_tokens": "手动填写令牌"},
         )
 
     async def async_step_sms(self, user_input=None):

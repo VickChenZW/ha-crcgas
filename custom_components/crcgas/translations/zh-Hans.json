@@ -2,13 +2,9 @@
   "title": "华润燃气",
   "config": {
     "step": {
-      "user": {
+      "login_method": {
         "title": "华润燃气",
-        "description": "选择登录方式。",
-        "menu_options": {
-          "sms": "手机号短信登录",
-          "tokens": "手动填写令牌"
-        }
+        "description": "选择登录方式。"
       },
       "tokens": {
         "title": "填写令牌",
@@ -42,12 +38,9 @@
         "title": "查询绑定户号",
         "description": "短信验证已成功。提交以重试读取绑定户号。"
       },
-      "reconfigure": {
+      "reconfigure_method": {
         "title": "重新登录华润燃气",
-        "menu_options": {
-          "sms": "手机号短信登录",
-          "reconfigure_tokens": "手动填写令牌"
-        }
+        "description": "选择登录方式。"
       },
       "reconfigure_tokens": {
         "title": "更新令牌",

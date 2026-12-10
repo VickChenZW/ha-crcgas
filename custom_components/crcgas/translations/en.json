@@ -2,13 +2,9 @@
   "title": "China Resources Gas",
   "config": {
     "step": {
-      "user": {
+      "login_method": {
         "title": "China Resources Gas",
-        "description": "Choose a sign-in method.",
-        "menu_options": {
-          "sms": "Mobile number and SMS code",
-          "tokens": "Enter tokens manually"
-        }
+        "description": "Choose a sign-in method."
       },
       "tokens": {
         "title": "Enter tokens",
@@ -42,12 +38,9 @@
         "title": "Load bound gas account",
         "description": "SMS verification succeeded. Submit to retry loading your bound gas account."
       },
-      "reconfigure": {
+      "reconfigure_method": {
         "title": "Sign in again",
-        "menu_options": {
-          "sms": "Mobile number and SMS code",
-          "reconfigure_tokens": "Enter tokens manually"
-        }
+        "description": "Choose a sign-in method."
       },
       "reconfigure_tokens": {
         "title": "Update tokens",
