@@ -34,14 +34,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     refresh_token = entry.data.get(CONF_REFRESH_TOKEN, "")
     bo_token = entry.data.get(CONF_BO_TOKEN, "")
     wx_code = entry.data.get(CONF_WX_CODE, "")
+    saved_refresh_token = refresh_token
 
     async def on_token_refresh(new_refresh_token: str, new_bo_token: str):
         """Token刷新后持久化到 config_entry"""
+        nonlocal saved_refresh_token
+        # Reconfiguration may finish while the previous session is refreshing.
+        if entry.data.get(CONF_REFRESH_TOKEN, "") != saved_refresh_token:
+            return
         _LOGGER.info("独立定时器: 保存新Token到config_entry")
         new_data = {**entry.data}
         new_data[CONF_REFRESH_TOKEN] = new_refresh_token
         new_data[CONF_BO_TOKEN] = new_bo_token
+        new_data[CONF_WX_CODE] = api.wx_code
         hass.config_entries.async_update_entry(entry, data=new_data)
+        saved_refresh_token = new_refresh_token
 
     session = async_get_clientsession(hass)
     api = HuarunGasApi(refresh_token, bo_token, wx_code, on_token_refresh, session=session)
@@ -54,8 +61,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         try:
             remaining = api.get_token_remaining_seconds()
             _LOGGER.debug(f"独立定时器[整点]: 开始刷新Token，当前剩余{remaining}秒")
-            await api.async_refresh_token()
-            _LOGGER.info("独立定时器[整点]: Token刷新成功")
+            if await api.async_refresh_token():
+                _LOGGER.info("独立定时器[整点]: Token刷新成功")
         except SessionTimeoutError:
             # api.py 的 _log_session_dead 已做节流报警，这里只留 DEBUG，
             # 否则一次失效会被打两遍，仍然淹没日志窗口。
@@ -71,8 +78,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             if remaining is None or remaining >= threshold_seconds:
                 return
             _LOGGER.debug(f"独立定时器[紧急]: Token剩余{remaining}秒(<{threshold_seconds}秒)，立即刷新...")
-            await api.async_refresh_token()
-            _LOGGER.info("独立定时器[紧急]: Token刷新成功")
+            if await api.async_refresh_token():
+                _LOGGER.info("独立定时器[紧急]: Token刷新成功")
         except SessionTimeoutError:
             _LOGGER.debug("独立定时器[紧急]: Token会话超时（详情见 api 日志）")
         except Exception as e:

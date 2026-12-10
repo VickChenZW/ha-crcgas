@@ -16,18 +16,27 @@
 1. 打开 HACS
 2. 点击 Integrations
 3. 点击右上角 `?` → Custom repositories
-4. 添加仓库地址: `https://github.com/C3H3-AI/ha-crcgas`
+4. 添加仓库地址: `https://github.com/VickChenZW/ha-crcgas`
 5. 类别选择 `Integration`
 6. 搜索并安装 "华润燃气"
 
 ### 方法2: 手动安装
-```bash
-cp -r crcgas ~/.homeassistant/custom_components/
-```
+将本仓库的 `custom_components/crcgas` 复制到 Home Assistant 配置目录的
+`custom_components/` 下，重启 Home Assistant。
 
 ## 配置
 
-### 获取认证参数
+### 手机号短信登录
+
+1. 在 Reqable 中查看自己当前的华润燃气微信小程序会话。复制同一次会话的 `wxCode` 请求头和 `servicePassword` 参数。`servicePassword` 可在 `getMpLoginInfo` 的 `dataResult` 中找到。
+2. 从自己一次成功的手机号登录请求 `getBoToken4Mp` 的请求体中记录 `area` 区域参数，直接沿用这个值。区域参数按原样填写。
+3. 在 Home Assistant 中添加 **华润燃气**，选择 **手机号短信登录**。输入手机号和上述三个会话参数，提交后填写收到的六位短信码。
+
+短信登录成功后，集成自动取得并保存查询令牌和刷新令牌，无需从 Reqable 手动复制令牌。Home Assistant 不会保存短信验证码或 `servicePassword`。此方式仍需要从你自己的微信小程序获取会话参数。会话参数失效时，请从当前小程序会话重新获取。
+
+已有集成可在设备与服务中选择 **重新配置**，用短信重新登录原户号。普通查询令牌过期时，集成会刷新并重试一次；刷新会话也失效时，请使用 **重新配置**。
+
+### 手动填写令牌
 登录微信 **华润燃气** 小程序，从网络请求头中提取以下三个参数：
 
 | 参数 | 说明 | 来源 |
@@ -39,7 +48,7 @@ cp -r crcgas ~/.homeassistant/custom_components/
 ### 添加集成
 1. HA → 设置 → 设备与服务 → 添加集成
 2. 搜索 **华润燃气**
-3. 填写 `refresh-token`、`bo-token`、`wxCode`
+3. 选择 **手动填写令牌**，填写同一会话的 `refresh-token`、`bo-token`、`wxCode`
 4. 完成配置
 
 ## 传感器（48个）

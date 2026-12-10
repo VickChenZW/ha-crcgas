@@ -7,12 +7,20 @@
 """
 
 import logging
+import re
+
 import voluptuous as vol
 
 from homeassistant import config_entries
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import (
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
 
+from .api import HuarunGasApi, SmsLoginError
 from .const import (
     API_GET_BINDING_CONS,
     BASE_URL,
@@ -25,8 +33,8 @@ from .const import (
     CONF_REFRESH_TOKEN,
     CONF_SCAN_INTERVAL,
     CONF_SCAN_INTERVAL_UNIT,
+    CONF_SERVICE_PASSWORD,
     CONF_WX_CODE,
-    DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     SCAN_INTERVAL_UNITS,
 )
@@ -93,6 +101,12 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     MINOR_VERSION = 2
 
     async def async_step_user(self, user_input=None):
+        """Choose the authentication path for a new entry."""
+        return self.async_show_menu(
+            step_id="user", menu_options=["sms", "tokens"]
+        )
+
+    async def async_step_tokens(self, user_input=None):
         """初始配置步骤"""
         errors = {}
         if user_input is not None:
@@ -141,12 +155,146 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     errors["base"] = "unknown_error"
 
         return self.async_show_form(
-            step_id="user",
+            step_id="tokens",
             data_schema=_build_user_schema(),
             errors=errors,
         )
 
     async def async_step_reconfigure(self, user_input=None):
+        """Offer both login methods to existing installations."""
+        return self.async_show_menu(
+            step_id="reconfigure", menu_options=["sms", "reconfigure_tokens"]
+        )
+
+    async def async_step_sms(self, user_input=None):
+        """Request an SMS after an explicit submission of the session details."""
+        errors = {}
+        self._sms_login = None
+        self._sms_tokens = None
+        if user_input is not None:
+            mobile = user_input[CONF_MOBILE].strip()
+            wx_code = user_input[CONF_WX_CODE].strip()
+            password = user_input[CONF_SERVICE_PASSWORD].strip()
+            area = user_input[CONF_AREA].strip()
+            if not re.fullmatch(r"1[0-9]{10}", mobile):
+                errors[CONF_MOBILE] = "invalid_mobile"
+            for key, value in (
+                (CONF_WX_CODE, wx_code),
+                (CONF_SERVICE_PASSWORD, password),
+                (CONF_AREA, area),
+            ):
+                if not value or set(value) == {"*"}:
+                    errors[key] = "invalid_sms_context"
+            if not errors:
+                api = HuarunGasApi(
+                    "", "", wx_code, session=async_get_clientsession(self.hass)
+                )
+                try:
+                    await api.async_send_login_sms(mobile, password)
+                except SmsLoginError as error:
+                    errors["base"] = str(error)
+                else:
+                    self._sms_login = (api, mobile, wx_code, area, password)
+                    return await self.async_step_sms_code()
+
+        secret = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
+        return self.async_show_form(
+            step_id="sms",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_MOBILE): str,
+                    vol.Required(CONF_WX_CODE): secret,
+                    vol.Required(CONF_SERVICE_PASSWORD): secret,
+                    vol.Required(CONF_AREA): str,
+                }
+            ),
+            errors=errors,
+        )
+
+    async def async_step_sms_code(self, user_input=None):
+        """Exchange the SMS code without saving it to the entry."""
+        errors = {}
+        if user_input is not None:
+            if not getattr(self, "_sms_login", None):
+                return await self.async_step_sms()
+            code = user_input["code"].strip()
+            if not re.fullmatch(r"[0-9]{6}", code):
+                errors["code"] = "invalid_sms_code"
+            else:
+                api, mobile, wx_code, area, password = self._sms_login
+                try:
+                    refresh_token, bo_token = await api.async_sms_login(
+                        mobile, code, area, password
+                    )
+                except SmsLoginError as error:
+                    if str(error) == "sms_session_expired":
+                        self._sms_login = None
+                        return self.async_abort(reason="sms_session_expired")
+                    errors["base"] = str(error)
+                else:
+                    self._sms_login = None
+                    self._sms_tokens = (refresh_token, bo_token, wx_code)
+                    return await self.async_step_sms_binding()
+
+        return self.async_show_form(
+            step_id="sms_code",
+            data_schema=vol.Schema(
+                {
+                    vol.Required("code"): TextSelector(
+                        TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                    )
+                }
+            ),
+            errors=errors,
+        )
+
+    async def async_step_sms_binding(self, user_input=None):
+        """Finish binding lookup, allowing network retry without reusing the SMS."""
+        if not getattr(self, "_sms_tokens", None):
+            return await self.async_step_sms()
+        refresh_token, bo_token, wx_code = self._sms_tokens
+        entry = (
+            self._get_reconfigure_entry()
+            if self.context.get("source") == "reconfigure"
+            else None
+        )
+        preferred = entry.data.get(CONF_CONS_NO) if entry else None
+        result = await self._validate_and_get_cons(
+            refresh_token, bo_token, wx_code, preferred_cons_no=preferred
+        )
+        if not result.get("success"):
+            if result["error"] == "network_error":
+                return self.async_show_form(
+                    step_id="sms_binding",
+                    data_schema=vol.Schema({}),
+                    errors={"base": "network_error"},
+                )
+            self._sms_tokens = None
+            return self.async_abort(reason=result["error"])
+
+        self._sms_tokens = None
+        cons = result["cons_info"]
+        data = {
+            CONF_REFRESH_TOKEN: refresh_token,
+            CONF_BO_TOKEN: bo_token,
+            CONF_WX_CODE: wx_code,
+            CONF_CONS_NO: cons["consNo"],
+            CONF_CONS_NAME: cons.get("consName", ""),
+            CONF_CONS_ADDR: cons.get("consAddr", ""),
+            CONF_MOBILE: cons.get("mobile", ""),
+            CONF_AREA: cons.get("area", ""),
+        }
+        if entry:
+            return self.async_update_reload_and_abort(entry, data_updates=data)
+        for configured in self._async_current_entries():
+            if str(configured.data.get(CONF_CONS_NO)) == str(cons["consNo"]):
+                return self.async_abort(reason="already_configured")
+        data.update({CONF_SCAN_INTERVAL: 1, CONF_SCAN_INTERVAL_UNIT: "hour"})
+        return self.async_create_entry(
+            title=f"华润燃气 ({cons['consNo']})", data=data
+        )
+
+    async def async_step_reconfigure_tokens(self, user_input=None):
         """重新配置步骤"""
         reconfigure_entry = self._get_reconfigure_entry()
         if reconfigure_entry is None:
@@ -222,12 +370,14 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
         return self.async_show_form(
-            step_id="reconfigure",
+            step_id="reconfigure_tokens",
             data_schema=reconfigure_schema,
             errors=errors,
         )
 
-    async def _validate_and_get_cons(self, refresh_token, bo_token, wx_code):
+    async def _validate_and_get_cons(
+        self, refresh_token, bo_token, wx_code, *, preferred_cons_no=None
+    ):
         """验证 tokens 并获取户号信息"""
         headers = {
             "Content-Type": "application/json;charset=UTF-8",
@@ -259,18 +409,25 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 status_code = data.get("statusCode", "")
 
                 if "会话超时" in msg or "SESSION_TIMEOUT" in str(status_code).upper():
-                    _LOGGER.warning(f"Token验证返回会话超时: {msg}")
+                    _LOGGER.warning("Token验证返回会话超时")
                     return {"success": False, "error": "session_timeout"}
 
                 if data.get("success") and data.get("statusCode") == "200":
                     cons_list = data.get("dataResult", [])
-                    if isinstance(cons_list, list) and cons_list:
-                        return {"success": True, "cons_info": cons_list[0]}
-                    else:
-                        _LOGGER.info(f"无绑定户号: {data}")
+                    if not isinstance(cons_list, list):
                         return {"success": False, "error": "no_binding"}
+                    for cons in cons_list:
+                        if not isinstance(cons, dict) or not cons.get("consNo"):
+                            continue
+                        if preferred_cons_no and str(cons["consNo"]) != str(preferred_cons_no):
+                            continue
+                        return {"success": True, "cons_info": cons}
+                    return {
+                        "success": False,
+                        "error": "wrong_account" if preferred_cons_no else "no_binding",
+                    }
                 else:
-                    _LOGGER.warning(f"Token验证失败: success={data.get('success')}, msg={msg}, statusCode={status_code}")
+                    _LOGGER.warning("Token验证失败")
                     return {"success": False, "error": "auth_failed"}
 
         except TimeoutError:

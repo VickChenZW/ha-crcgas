@@ -21,6 +21,7 @@ from .const import (
     API_GET_GAS_BILL_LIST,
     API_GET_GAS_BILL_LIST_4_CHART,
     API_GET_LOGIN_INFO,
+    API_GET_LOGIN_SMS_CODE,
     API_QUERY_ARREARS,
     API_QUERY_PAY_HISTORY,
     BASE_URL,
@@ -32,6 +33,10 @@ _LOGGER = logging.getLogger(__name__)
 class SessionTimeoutError(Exception):
     """会话超时/Token失效异常"""
     pass
+
+
+class SmsLoginError(Exception):
+    """SMS setup error represented by a configuration flow translation key."""
 
 
 class HuarunGasApi:
@@ -50,6 +55,7 @@ class HuarunGasApi:
         self.wx_code = wx_code
         self._on_token_refresh = on_token_refresh
         self._session = session  # aiohttp.ClientSession
+        self._refresh_lock = asyncio.Lock()
 
         # --- 日志节流（2026-11-01 加）---
         # 「会话超时」是**不可自愈**的终态：refresh-token 已失效，只能用户重新登录。
@@ -174,6 +180,27 @@ class HuarunGasApi:
         endpoint: str,
         **kwargs,
     ) -> Dict[str, Any]:
+        """Retry an authenticated read once when the service rejects its session."""
+        token = self.bo_token
+        try:
+            return await self._request_once(method, endpoint, **kwargs)
+        except SessionTimeoutError:
+            if not token or endpoint in (API_GET_LOGIN_INFO, API_GET_BO_TOKEN):
+                raise
+            if method != "GET" and (
+                endpoint != API_QUERY_ARREARS or kwargs.get("json", {}).get("onlyQuery") != 1
+            ):
+                raise
+            if not await self.async_refresh_token(expected_bo_token=token):
+                raise
+        return await self._request_once(method, endpoint, **kwargs)
+
+    async def _request_once(
+        self,
+        method: str,
+        endpoint: str,
+        **kwargs,
+    ) -> Dict[str, Any]:
         """
         发送请求，自动检测会话超时等业务错误。
         使用注入的 aiohttp session。
@@ -213,7 +240,18 @@ class HuarunGasApi:
             _LOGGER.error(f"请求异常 ({type(e).__name__}): {e}")
             raise
 
-    async def async_refresh_token(self) -> Dict[str, Any]:
+    async def async_refresh_token(
+        self, *, expected_bo_token: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Serialize refreshes from timers and concurrent data reads."""
+        if expected_bo_token is None:
+            expected_bo_token = self.bo_token
+        async with self._refresh_lock:
+            if self.bo_token != expected_bo_token:
+                return {"refresh-token": self.refresh_token, "bo-token": self.bo_token}
+            return await self._async_refresh_token()
+
+    async def _async_refresh_token(self) -> Dict[str, Any]:
         """
         刷新 Token。
         返回成功: {"refresh-token": "...", "bo-token": "..."}
@@ -236,8 +274,6 @@ class HuarunGasApi:
 
                 data = await response.json()
 
-                _LOGGER.debug(f"刷新Token原始响应: {data}")
-
                 if self._is_session_timeout(data):
                     self._log_session_dead(
                         f"Token刷新失败(会话超时): {data.get('msg')}"
@@ -251,7 +287,7 @@ class HuarunGasApi:
                 result = data.get("dataResult", {})
                 
                 if not isinstance(result, dict):
-                    _LOGGER.warning(f"Token刷新返回非字典: type={type(result).__name__}, val={str(result)[:100]}")
+                    _LOGGER.warning("Token刷新响应格式无效")
                     return {}
 
                 new_refresh_token = result.get("refresh-token") or result.get("refreshToken")
@@ -260,7 +296,6 @@ class HuarunGasApi:
 
                 if new_refresh_token and new_bo_token:
                     self._mark_session_alive()
-                    old_rt = self.refresh_token[:30] if len(self.refresh_token) > 30 else self.refresh_token
                     self.refresh_token = new_refresh_token
                     self.bo_token = new_bo_token
                     if new_wx_code:
@@ -284,6 +319,72 @@ class HuarunGasApi:
     async def async_get_login_info(self) -> Dict[str, Any]:
         """获取登录信息"""
         return await self._request("GET", API_GET_LOGIN_INFO)
+
+    async def _sms_request(self, method, endpoint, rejection, **kwargs):
+        """Call a login endpoint without logging its URL, credentials or reply."""
+        try:
+            async with self._session.request(
+                method,
+                f"{BASE_URL}{endpoint}",
+                headers=self._get_headers(),
+                timeout=aiohttp.ClientTimeout(total=30),
+                allow_redirects=False,
+                **kwargs,
+            ) as response:
+                if response.status == 429:
+                    raise SmsLoginError("sms_rate_limited")
+                if response.status in (401, 403):
+                    raise SmsLoginError("sms_session_expired")
+                if response.status != 200:
+                    raise SmsLoginError("network_error")
+                data = await response.json()
+        except (aiohttp.ClientError, TimeoutError, ValueError):
+            raise SmsLoginError("network_error") from None
+
+        if not isinstance(data, dict):
+            raise SmsLoginError("network_error")
+        status = str(data.get("statusCode", "")).upper()
+        if status == "SESSION_TIMEOUT":
+            raise SmsLoginError("sms_session_expired")
+        if status == "429":
+            raise SmsLoginError("sms_rate_limited")
+        if status != "200" or data.get("success") is not True:
+            raise SmsLoginError(rejection)
+        return data.get("dataResult")
+
+    async def async_send_login_sms(self, mobile: str, service_password: str) -> None:
+        """Request a code for the user's mobile number."""
+        await self._sms_request(
+            "GET",
+            API_GET_LOGIN_SMS_CODE,
+            "sms_send_failed",
+            params={"phone": mobile, "state": "", "servicePassword": service_password},
+        )
+
+    async def async_sms_login(
+        self, mobile: str, code: str, area: str, service_password: str
+    ) -> tuple[str, str]:
+        """Exchange the code for the two regular session tokens."""
+        result = await self._sms_request(
+            "POST",
+            API_GET_BO_TOKEN,
+            "sms_login_failed",
+            json={
+                "servicePassword": service_password,
+                "area": area,
+                "phone": mobile,
+                "code": code,
+                "phoneCode": "",
+                "miniProgramCodeId": "",
+            },
+        )
+        if not isinstance(result, dict):
+            raise SmsLoginError("sms_login_failed")
+        refresh_token = result.get("refresh-token")
+        bo_token = result.get("bo-token")
+        if not all(isinstance(token, str) and token for token in (refresh_token, bo_token)):
+            raise SmsLoginError("sms_login_failed")
+        return refresh_token, bo_token
 
     async def async_get_binding_cons(self) -> Dict[str, Any]:
         """获取绑定的用户信息"""

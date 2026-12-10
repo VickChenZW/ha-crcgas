@@ -1,0 +1,99 @@
+{
+  "title": "China Resources Gas",
+  "config": {
+    "step": {
+      "user": {
+        "title": "China Resources Gas",
+        "description": "Choose a sign-in method.",
+        "menu_options": {
+          "sms": "Mobile number and SMS code",
+          "tokens": "Enter tokens manually"
+        }
+      },
+      "tokens": {
+        "title": "Enter tokens",
+        "description": "Enter the two tokens and WeChat code from the same mini program session.",
+        "data": {
+          "refresh_token": "Refresh token",
+          "bo_token": "Access token",
+          "wx_code": "WeChat code",
+          "scan_interval": "Update value",
+          "scan_interval_unit": "Update unit"
+        }
+      },
+      "sms": {
+        "title": "Sign in with SMS",
+        "description": "Enter the session fields from your own China Resources Gas mini program. Submitting this form sends a verification SMS to the specified number.",
+        "data": {
+          "mobile": "Mainland China mobile number",
+          "wx_code": "wxCode request header",
+          "service_password": "servicePassword session field",
+          "area": "area region field"
+        }
+      },
+      "sms_code": {
+        "title": "Verify your mobile number",
+        "description": "Enter the six-digit code. It is used only for this sign-in.",
+        "data": {
+          "code": "SMS verification code"
+        }
+      },
+      "sms_binding": {
+        "title": "Load bound gas account",
+        "description": "SMS verification succeeded. Submit to retry loading your bound gas account."
+      },
+      "reconfigure": {
+        "title": "Sign in again",
+        "menu_options": {
+          "sms": "Mobile number and SMS code",
+          "reconfigure_tokens": "Enter tokens manually"
+        }
+      },
+      "reconfigure_tokens": {
+        "title": "Update tokens",
+        "data": {
+          "refresh_token": "Refresh token",
+          "bo_token": "Access token",
+          "wx_code": "WeChat code",
+          "scan_interval": "Update value",
+          "scan_interval_unit": "Update unit"
+        }
+      }
+    },
+    "error": {
+      "session_timeout": "The session has expired. Sign in again.",
+      "auth_failed": "Token validation failed. Check your tokens.",
+      "no_binding": "There is no bound gas account.",
+      "network_error": "Unable to reach the gas service or read its reply. Try again later.",
+      "invalid_mobile": "Enter an 11-digit mainland China mobile number.",
+      "invalid_sms_context": "Enter the actual mini program session field without redaction.",
+      "invalid_sms_code": "Enter a six-digit verification code.",
+      "sms_send_failed": "The gas service rejected the SMS request. Check the mobile number and session fields.",
+      "sms_login_failed": "SMS sign-in failed. Check the verification code and region field.",
+      "sms_rate_limited": "Too many requests. Try again later.",
+      "sms_session_expired": "The mini program session has expired. Update its session fields."
+    },
+    "abort": {
+      "already_configured": "This gas account is already configured.",
+      "no_binding": "There is no bound gas account.",
+      "wrong_account": "The new sign-in does not have access to the original gas account.",
+      "auth_failed": "The new session could not validate the gas account.",
+      "session_timeout": "The session has expired. Update the session fields and try again.",
+      "sms_session_expired": "The mini program session has expired. Update its session fields and try again.",
+      "cannot_reconfigure": "The integration entry could not be found.",
+      "reconfigure_successful": "The sign-in details were updated."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Update settings",
+        "description": "Set the data update schedule.",
+        "data": {
+          "scan_interval": "Value",
+          "scan_interval_unit": "Unit"
+        }
+      }
+    }
+  }
+}
